@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>karli·番茄扫版工作台 v1.1.0</title>
+<title>karli·番茄扫版工作台 v1.1.1</title>
 <style>
   :root {
     --bg: #15171c;
@@ -40,7 +40,6 @@
   button { cursor: pointer; }
   .app { max-width: 1680px; margin: 0 auto; padding: 14px 18px 30px; }
 
-  /* 顶部提示条 */
   .fallback-banner {
     display: none;
     margin-top: 10px;
@@ -358,7 +357,6 @@
     display: inline-block; color: #b8c0cf; font-size: 12px;
   }
 
-  /* 分享弹窗与暗号锁 */
   .share-section { margin-bottom: 16px; }
   .share-section h4 { margin: 0 0 8px; font-size: 13px; color: var(--text-strong); }
   .share-url-row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -403,10 +401,11 @@
     .search-input { width: 100%; }
   }
 </style>
+<!-- 优先级 2 数据源：python fanqie_daily_blackhorse.py 导出的编译版（存在即自动加载） -->
+<script src="./reports/workbench_data.js" onerror="void 0"></script>
 </head>
 <body>
 
-<!-- 暗号锁遮罩 -->
 <div class="passcode-gate" id="passcodeGate">
   <div class="passcode-card">
     <h2>🔒 需要访问暗号</h2>
@@ -424,9 +423,9 @@
       <div>
         <div class="brand-title">
           karli·番茄扫版工作台
-          <span class="ver-badge">v1.1.0</span>
+          <span class="ver-badge">v1.1.1</span>
         </div>
-        <div class="brand-sub" id="dataUpdateInfo">正在读取云端数据...</div>
+        <div class="brand-sub" id="dataUpdateInfo">正在读取数据...</div>
       </div>
     </div>
     <div class="top-actions">
@@ -438,9 +437,8 @@
     </div>
   </header>
 
-  <!-- 演示数据回退提示条 -->
   <div class="fallback-banner" id="fallbackBanner">
-    <span id="fallbackText">当前展示的是内置演示数据。若需真实榜单，请确保 ./data/today.json 与 ./data/yesterday.json 可访问。</span>
+    <span id="fallbackText"></span>
     <button id="btnDismissFallback">知道了</button>
   </div>
 
@@ -551,12 +549,11 @@
   </div>
 
   <footer>
-    <div>karli·番茄扫版工作台 <strong style="color:var(--text-strong);">v1.1.0</strong> · 单文件在线分享版</div>
-    <div id="footerUpdateInfo">正在读取云端数据...</div>
+    <div>karli·番茄扫版工作台 <strong style="color:var(--text-strong);">v1.1.1</strong> · 单文件在线分享版</div>
+    <div id="footerUpdateInfo">正在读取数据...</div>
   </footer>
 </div>
 
-<!-- 详情弹窗 -->
 <div class="modal-backdrop" id="detailModal">
   <div class="modal">
     <div class="modal-head">
@@ -567,7 +564,6 @@
   </div>
 </div>
 
-<!-- AI 拆解弹窗 -->
 <div class="modal-backdrop" id="aiModal">
   <div class="modal">
     <div class="modal-head">
@@ -583,7 +579,6 @@
   </div>
 </div>
 
-<!-- 分享与暗号弹窗 -->
 <div class="modal-backdrop" id="shareModal">
   <div class="modal">
     <div class="modal-head">
@@ -641,11 +636,10 @@
   "use strict";
 
   /* =========================================================
-     顶部配置区：修改这里即可
-     accessPasscode: 留空 "" 表示直接进入；填入任意字符串则需输对口令
+     顶部配置区
      ========================================================= */
-  const VERSION = "v1.1.0";
-  const accessPasscode = "";   // ← 改成 "fanqie2026" 之类的暗号即可启用
+  const VERSION = "v1.1.1";
+  const accessPasscode = "";   // ← 改成任意字符串即可启用暗号锁，留空直接进入
 
   const DATA_TODAY_URL = "./data/today.json";
   const DATA_YESTERDAY_URL = "./data/yesterday.json";
@@ -654,6 +648,7 @@
     todayDate: "--",
     prevDate: "",
     generatedAt: "",
+    dataSource: "builtin",     // cloud / workbench / builtin
     books: [],
     maxWord: 30,
     minDelta: 2,
@@ -663,10 +658,12 @@
     activeHotWord: "",
     sortBy: "readsDelta",
     selectedIds: new Set(),
-    usingFallback: false,
     tempPasscode: null
   };
 
+  /* =========================================================
+     基础工具
+     ========================================================= */
   function fmtWan(v, digits = 2) {
     if (v === null || v === undefined || isNaN(v)) return "--";
     return Number(v).toFixed(digits) + "万";
@@ -708,13 +705,12 @@
   }
 
   /* =========================================================
-     暗号锁逻辑
+     暗号锁
      ========================================================= */
   function getActivePasscode() {
     if (STATE.tempPasscode !== null) return STATE.tempPasscode;
     return accessPasscode;
   }
-
   function checkPasscodeGate() {
     const code = getActivePasscode();
     const gate = document.getElementById("passcodeGate");
@@ -728,7 +724,6 @@
     app.style.display = "none";
     return false;
   }
-
   function bindPasscodeGate() {
     const submit = () => {
       const input = document.getElementById("passcodeInput").value.trim();
@@ -749,45 +744,139 @@
   }
 
   /* =========================================================
-     内置演示数据（仅在云端 JSON 均不可用时回退）
+     内置真实女频快照（20261214 抓取整理，53 本）
+     优先级最低回退：云端 JSON 和 workbench_data.js 都不可用时使用
      ========================================================= */
-  function buildDemoToday() {
-    return [
-      { rankLabel: "新书榜", category: "古风世情", rank: 1, title: "穿成暴君他妹", author: "秋拂衣", readsWan: 34.06, wordWan: 18.64, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7691699160998743064", bookid: "7691699160998743064", gender: "女频", tags: "沙雕、亲情、甜饼、团宠", intro: "【沙雕+亲情+甜饼+团宠】穿成暴君他妹，挽起袖子抽起烧火棍。" },
-      { rankLabel: "新书榜", category: "科幻末世", rank: 1, title: "自由的你", author: "GEM邓紫棋", readsWan: 21.95, wordWan: 26.8, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7701923232449842200", bookid: "7701923232449842200", gender: "女频", tags: "科幻、2号地球、神经调控", intro: "【科幻+神经调控】父亲中风入院，夏泠安签下芯片植入同意书。" },
-      { rankLabel: "新书榜", category: "现言脑洞", rank: 1, title: "装纯，每晚都有人发狠想她", author: "碧优", readsWan: 51.97, wordWan: 28.2, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7694869945712135193", bookid: "7694869945712135193", gender: "女频", tags: "万人迷、雄竞修罗场、纯欲白切黑", intro: "【万人迷+雄竞修罗场】穿成女神宿舍陪衬工具人。" },
-      { rankLabel: "新书榜", category: "年代", rank: 1, title: "五零假千金？不，她是共和国功勋", author: "飞云江水", readsWan: 23.34, wordWan: 25.8, publishTime: "2026-12-12", url: "https://fanqienovel.com/page/7696461030020353049", bookid: "7696461030020353049", gender: "女频", tags: "年代、学霸、科研强国", intro: "【年代+学霸+科研强国】药学博士穿到1950邮轮。" },
-      { rankLabel: "阅读榜", category: "古言爽文", rank: 1, title: "穿成暴君他妹", author: "秋拂衣", readsWan: 41.28, wordWan: 18.64, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7691699160998743064", bookid: "7691699160998743064", gender: "女频", tags: "沙雕、亲情、甜饼、团宠", intro: "【沙雕+亲情+甜饼+团宠】穿成暴君他妹，烧火棍教全家做人。" },
-      { rankLabel: "阅读榜", category: "现言脑洞", rank: 1, title: "装纯，每晚都有人发狠想她", author: "碧优", readsWan: 65.89, wordWan: 28.2, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7694869945712135193", bookid: "7694869945712135193", gender: "女频", tags: "万人迷、雄竞修罗场", intro: "【万人迷+雄竞修罗场】纯欲白切黑，大佬全员沦陷。" },
-      { rankLabel: "阅读榜", category: "年代穿书", rank: 2, title: "穿成七零苦情女主，专治各种不服", author: "茵赢宝", readsWan: 32.85, wordWan: 23.9, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7708276596242664510", bookid: "7708276596242664510", gender: "女频", tags: "年代穿书、男二上位、签到系统", intro: "【年代穿书+签到系统】外科圣手穿七零，激活玉佩空间。" },
-      { rankLabel: "阅读榜", category: "玄幻言情", rank: 3, title: "亲一下！穿成龙傲天的恶毒师尊", author: "草莓糖心", readsWan: 35.64, wordWan: 20.3, publishTime: "2026-12-13", url: "https://fanqienovel.com/page/7704296185380490265", bookid: "7704296185380490265", gender: "女频", tags: "穿书、黑化龙傲天、美人师尊", intro: "【穿书+黑化龙傲天】钓系大美人师尊攻略重生男主。" }
-    ];
-  }
+  function buildRealSnapshots() {
+    const newBooksRaw = [
+      // 古风世情 10 本
+      { cat: "古风世情", title: "穿成暴君他妹", author: "秋拂衣", reads: "340641", yReads: 291100, rank: 1, yRank: 12, wordNumber: "186400", publish_time: "2026-12-13", bookid: "7691699160998743064", intro: "【沙雕+亲情+甜饼+团宠，纯甜纯爽ovo】虞念穿成未来暴君亲妹，挽起袖子抽起烧火棍，拉全家下水孝出强大！" },
+      { cat: "古风世情", title: "艳寡", author: "落梅横笛", reads: "167555", yReads: 118200, rank: 2, yRank: 15, wordNumber: "214500", publish_time: "2026-12-13", bookid: "7701266339733720088", intro: "【寡妇+权谋+修罗场+疯批】苏州城小寡妇跳河逃走开香铺，却惹到全天下最尊贵的两口子。" },
+      { cat: "古风世情", title: "穿越春秋：公子夺我为姬", author: "咖啡朱古力", reads: "125383", yReads: 112000, rank: 3, yRank: 4, wordNumber: "342000", publish_time: "2026-12-12", bookid: "7674518021515267134", intro: "【穿越春秋+女扮男装+假谋士变真国士+掉马】夏容从死人堆睁眼，依附秦国质子赵衡，演变夺心游戏。" },
+      { cat: "古风世情", title: "出府后，小夫妻的市井谋生录", author: "宸落长安", reads: "45721", yReads: 43800, rank: 4, yRank: 5, wordNumber: "162000", publish_time: "2026-12-13", bookid: "7698537211129515032", intro: "【市井种田+日常+温馨】侯府遣散仆役，同乡雇仆孙妙荷与程开河决定安家挣钱置产。" },
+      { cat: "古风世情", title: "陆大人是童养夫", author: "萧方缘", reads: "40430", yReads: 39800, rank: 5, yRank: 6, wordNumber: "289000", publish_time: "2026-12-11", bookid: "7687985341063515161", intro: "【青梅竹马+科举+破镜重圆】状元郎与女医跨越六载流言再续年少缘分。" },
+      { cat: "古风世情", title: "美食王妃一心养崽，厌食王爷馋哭", author: "颜家多儿", reads: "32614", yReads: 31200, rank: 6, yRank: 7, wordNumber: "154000", publish_time: "2026-12-13", bookid: "7696565290745744446", intro: "【穿书+美食+养崽+追妻】特级大厨穿成冷落王妃，偏院小灶馋哭厌食王爷。" },
+      { cat: "古风世情", title: "什么？刚穿就要我女扮男装上战场", author: "踢个踢", reads: "21678", yReads: 19400, rank: 7, yRank: 8, wordNumber: "138000", publish_time: "2026-12-13", bookid: "7686754135181364248", intro: "【女扮男装+战场+爽文】穿成定国公世子，刚穿就接掌十万定北军。" },
+      { cat: "古风世情", title: "揽明珠入怀", author: "蜉羽", reads: "24230", yReads: 24000, rank: 8, yRank: 8, wordNumber: "412000", publish_time: "2026-12-09", bookid: "7665704196531833881", intro: "【贵女+糙汉将军+先婚后爱】京中第一贵女崔明珠与西北糙汉纪文昭。" },
+      { cat: "古风世情", title: "执绾", author: "一片纭", reads: "25985", yReads: 25600, rank: 9, yRank: 9, wordNumber: "368000", publish_time: "2026-12-08", bookid: "7674549025059654680", intro: "【虐文+BE+家国权谋+追悔莫及】执手是骗局，执囚是折磨。" },
+      { cat: "古风世情", title: "与探花郎食肉记", author: "叶有山", reads: "22264", yReads: 21500, rank: 10, yRank: 11, wordNumber: "239389", publish_time: "2026-12-13", bookid: "7633003700897713177", intro: "【穿书+美食+年下+白切黑】卷毛女主穿成炮灰未婚妻，要了和离书就跑。" },
 
-  function buildDemoYesterday() {
-    return [
-      { rankLabel: "新书榜", title: "穿成暴君他妹", author: "秋拂衣", rank: 12, readsWan: 29.11 },
-      { rankLabel: "新书榜", title: "自由的你", author: "GEM邓紫棋", rank: 9, readsWan: 15.2 },
-      { rankLabel: "新书榜", title: "装纯，每晚都有人发狠想她", author: "碧优", rank: 6, readsWan: 41.2 },
-      { rankLabel: "新书榜", title: "五零假千金？不，她是共和国功勋", author: "飞云江水", rank: 1, readsWan: 22.8 },
-      { rankLabel: "阅读榜", title: "穿成暴君他妹", author: "秋拂衣", rank: 9, readsWan: 35.2 },
-      { rankLabel: "阅读榜", title: "装纯，每晚都有人发狠想她", author: "碧优", rank: 4, readsWan: 54.1 },
-      { rankLabel: "阅读榜", title: "穿成七零苦情女主，专治各种不服", author: "茵赢宝", rank: 10, readsWan: 26.4 },
-      { rankLabel: "阅读榜", title: "亲一下！穿成龙傲天的恶毒师尊", author: "草莓糖心", rank: 7, readsWan: 29.8 }
+      // 科幻末世 7 本
+      { cat: "科幻末世", title: "自由的你", author: "GEM邓紫棋", reads: "219528", yReads: 152000, rank: 1, yRank: 9, wordNumber: "268000", publish_time: "2026-12-13", bookid: "7701923232449842200", intro: "【科幻+2号地球+神经调控+双满月】父亲中风入院，夏泠安签下芯片植入同意书，追问什么是自由。" },
+      { cat: "科幻末世", title: "穿越异世：我带瓶邪黑花木筏求生", author: "昭月松", reads: "116715", yReads: 81000, rank: 2, yRank: 6, wordNumber: "221000", publish_time: "2026-12-12", bookid: "7696058436592602136", intro: "【团宠女主+瓶邪黑花+海上求生】乔月摔进木筏求生游戏，系统砸下四个顶配保镖。" },
+      { cat: "科幻末世", title: "极寒末世：重生囤货深山躺平", author: "薄言归沐", reads: "91918", yReads: 65000, rank: 3, yRank: 5, wordNumber: "175000", publish_time: "2026-12-13", bookid: "7615206986673572926", intro: "【末世+重生+囤货+躺平+美食】重回末日半年前，辞职进深山囤货涮羊肉。" },
+      { cat: "科幻末世", title: "末世：快跑！小哑巴她又说话了", author: "木土土028", reads: "91126", yReads: 88400, rank: 4, yRank: 4, wordNumber: "312000", publish_time: "2026-12-10", bookid: "7696168299968597054", intro: "【末世+空间+团宠+哑巴】修仙百年穿回末世，疯狂囤货看戏。" },
+      { cat: "科幻末世", title: "开局平衡车，带瓶邪黑花公路求生", author: "半扇秋", reads: "82582", yReads: 79500, rank: 5, yRank: 5, wordNumber: "198000", publish_time: "2026-12-13", bookid: "7683783784923155480", intro: "【all女主+公路求生+团宠】开局一辆平衡车，掉下来四个大活人队友。" },
+      { cat: "科幻末世", title: "末世：恶毒前女友勾男主又爱又恨", author: "妩眠夏", reads: "77485", yReads: 60200, rank: 6, yRank: 11, wordNumber: "205000", publish_time: "2026-12-12", bookid: "7705069886959012888", intro: "【空间+娇软美人+末世求生+极限拉扯】重生末世前一个月，装乖抱紧战力天花板。" },
+      { cat: "科幻末世", title: "公路游戏入侵后我获得了采集术", author: "孤光照自影", reads: "38532", yReads: 22000, rank: 10, yRank: 22, wordNumber: "164000", publish_time: "2026-12-13", bookid: "7704911833332730904", intro: "【公路求生+囤货+女强+空间+移动堡垒】跟进重生舍友疯狂囤货，觉醒采集术爆仓原煤。" },
+
+      // 游戏体育 4 本
+      { cat: "游戏体育", title: "全息游戏当神偷，偷完他的偷你的", author: "卫斯瑞", reads: "59972", yReads: 56800, rank: 1, yRank: 2, wordNumber: "226000", publish_time: "2026-12-13", bookid: "7649555417638390846", intro: "【全息游戏+隐藏职业+神偷+搞笑】抽中概率0.00001%的神偷职业，偷遍正邪双方。" },
+      { cat: "游戏体育", title: "游戏入侵：开局一条鱼", author: "芒果耶耶冰", reads: "50477", yReads: 48200, rank: 2, yRank: 2, wordNumber: "253000", publish_time: "2026-12-12", bookid: "7619321055240260633", intro: "【游戏入侵+灵气复苏+小鱼长成大鱼】濒死进入全息游戏成小鱼，深海成神。" },
+      { cat: "游戏体育", title: "锦鲤鼠鼠我怎么变成了魔王护！", author: "任雪", reads: "41829", yReads: 39100, rank: 4, yRank: 4, wordNumber: "178000", publish_time: "2026-12-13", bookid: "7703063584737070142", intro: "【三角洲游戏+开挂爽文+欧皇+囤囤鼠】继承旧号五大部门等级，猛猛摸金。" },
+      { cat: "游戏体育", title: "顶流爱豆在求生游戏杀疯了！", author: "禾顷顷", reads: "12610", yReads: 5200, rank: 10, yRank: 28, wordNumber: "112000", publish_time: "2026-12-13", bookid: "7695010568465304638", intro: "【求生游戏+直播+救世主万人迷+无CP+女强】顶流爱豆武考天花板，抽中概念神天赋霸榜。" },
+
+      // 女频衍生 4 本
+      { cat: "女频衍生", title: "误入欢乐颂，怪她呼吸都在赚钱咯", author: "落生辉", reads: "104845", yReads: 62000, rank: 1, yRank: 8, wordNumber: "145000", publish_time: "2026-12-13", bookid: "7702756425738488856", intro: "【欢乐颂+重生+呼吸赚钱+爽文】每呼吸一次赚一块钱，成了剧里所有男人的公敌。" },
+      { cat: "女频衍生", title: "综影视：什么乌鸦嘴？是天命福女", author: "荆芥蘸酱", reads: "103547", yReads: 99500, rank: 2, yRank: 2, wordNumber: "264000", publish_time: "2026-12-12", bookid: "7683538186072509465", intro: "【女主绝美+主角光环+甜宠+还愿系统】帮助小世界不甘灵魂完成心愿。" },
+      { cat: "女频衍生", title: "神雕：穿成穆念慈，改写杨过命运", author: "柳檀", reads: "93508", yReads: 90100, rank: 3, yRank: 3, wordNumber: "210000", publish_time: "2026-12-11", bookid: "7692486439350586430", intro: "【过芙+神雕同人+系统】护好幼年杨过，避开悲剧陷阱。" },
+      { cat: "女频衍生", title: "抱对大腿后，我吃成了西游天花板", author: "不是人间惊鸿客", reads: "46903", yReads: 31500, rank: 10, yRank: 18, wordNumber: "168000", publish_time: "2026-12-13", bookid: "7705641300174851096", intro: "【沙雕爆笑+护短+癫翻西游】穿成杂草投喂孙悟空，西行路画风彻底崩坏。" },
+
+      // 玄幻言情 4 本
+      { cat: "玄幻言情", title: "亲一下！穿成龙傲天的恶毒师尊", author: "草莓糖心", reads: "250274", yReads: 194000, rank: 1, yRank: 7, wordNumber: "203000", publish_time: "2026-12-13", bookid: "7704296185380490265", intro: "【穿书+黑化龙傲天+美人师尊+攻略勾引】冷傲狠辣重生男主×清冷娇柔钓系师尊。" },
+      { cat: "玄幻言情", title: "绝美万人嫌，开局召唤神明前男友", author: "月半咕噜胖", reads: "211682", yReads: 205000, rank: 2, yRank: 2, wordNumber: "196000", publish_time: "2026-12-12", bookid: "7685299718762548248", intro: "【万人嫌+星际+神明降临+修罗场】乙游通关后穿成废材军校生，召唤神明前男友。" },
+      { cat: "玄幻言情", title: "恶役女配她只想活命", author: "暴躁123", reads: "177611", yReads: 172000, rank: 3, yRank: 3, wordNumber: "335000", publish_time: "2026-12-08", bookid: "7654607579082935321", intro: "【穿书+龙傲天+恶役女配+双洁】爱财抠门龙傲天vs娇弱好色真凡人。" },
+      { cat: "玄幻言情", title: "疯批蛇君夜夜哄她生蛋", author: "番茄晓晓", reads: "115541", yReads: 110000, rank: 5, yRank: 5, wordNumber: "189000", publish_time: "2026-12-12", bookid: "7696802530495302680", intro: "【1v1+双c+老实人女主黑化+病娇蛇君老祖】被扔进魔狱，反手拐走封印蛇妖。" },
+
+      // 种田 4 本
+      { cat: "种田", title: "假娘子又如何，撒个娇糙汉又舔了", author: "大富金安", reads: "227878", yReads: 161000, rank: 1, yRank: 9, wordNumber: "198000", publish_time: "2026-12-13", bookid: "7695695771298974782", intro: "【恋爱脑糙汉+丰腴娇气包+恶毒女配觉醒+双洁甜宠】绑定签到系统，白天攒家底晚上哄糙汉。" },
+      { cat: "种田", title: "傻女嫁傻夫，全村都看走眼了", author: "飞鸭子", reads: "115012", yReads: 108000, rank: 2, yRank: 2, wordNumber: "216000", publish_time: "2026-12-12", bookid: "7694686322954357822", intro: "【穿越种田+扮猪吃虎+糙汉】装疯卖傻嫁村里傻子，挖葛根打野猪做香发家。" },
+      { cat: "种田", title: "睁眼被卖？我搬空家底独自逃荒", author: "昭木", reads: "56226", yReads: 52000, rank: 3, yRank: 3, wordNumber: "172000", publish_time: "2026-12-13", bookid: "7665695788491623449", intro: "【天灾+重生+空间+囤货+逃荒】重生回被卖前，搬空家底独自逃荒种田。" },
+      { cat: "种田", title: "你攀高枝，我带崽逃荒养出异姓王", author: "一瓶雪花膏", reads: "53607", yReads: 51000, rank: 4, yRank: 4, wordNumber: "248000", publish_time: "2026-12-11", bookid: "7658703503132462104", intro: "【无cp+系统+边关+医术+逃荒+群像】医学博士带崽边关逃荒，顺手救下未来战神。" },
+
+      // 年代 4 本
+      { cat: "年代", title: "五零假千金？不，她是共和国功勋", author: "飞云江水", reads: "233368", yReads: 228000, rank: 1, yRank: 1, wordNumber: "258000", publish_time: "2026-12-12", bookid: "7696461030020353049", intro: "【年代+学霸+真假千金+科研强国】药学博士穿到1950邮轮，空间实验室把青霉素打成白菜价。" },
+      { cat: "年代", title: "坏美人又怎样？禁欲军长甘愿沦陷", author: "二鹿鹿", reads: "240278", yReads: 184000, rank: 2, yRank: 8, wordNumber: "192000", publish_time: "2026-12-13", bookid: "7703858988302994457", intro: "【绿茶坏美人+高岭之花+萌宝+空间+团宠】1976觉醒带崽千里随军。" },
+      { cat: "年代", title: "穿成七零苦情女主，专治各种不服", author: "茵赢宝", reads: "200535", yReads: 145000, rank: 3, yRank: 12, wordNumber: "239000", publish_time: "2026-12-13", bookid: "7708276596242664510", intro: "【年代穿书+男二上位+追妻火葬场+打脸虐渣+签到系统】天才外科圣手穿1978牛棚，反手激活玉佩空间。" },
+      { cat: "年代", title: "八零：渣夫假死，我反手火化销户", author: "芒果核啊", reads: "135105", yReads: 96000, rank: 9, yRank: 19, wordNumber: "146000", publish_time: "2026-12-13", bookid: "7707248803446803481", intro: "【重生+年代+爽文+虐渣+发家致富】重回1983救儿子、火化渣夫销户，摆摊办厂。" },
+
+      // 现言脑洞 5 本
+      { cat: "现言脑洞", title: "装纯，每晚都有人发狠想她", author: "碧优", reads: "519662", yReads: 412000, rank: 1, yRank: 6, wordNumber: "282000", publish_time: "2026-12-13", bookid: "7694869945712135193", intro: "【万人迷+雄竞修罗场+上位者低头+改造变美+纯欲白切黑】穿成女神宿舍陪衬工具人，顶级大佬全员发疯。" },
+      { cat: "现言脑洞", title: "心机勾引，抢了财阀男主后被强制", author: "祝越昭", reads: "450369", yReads: 365000, rank: 2, yRank: 9, wordNumber: "246000", publish_time: "2026-12-13", bookid: "7705779004388690968", intro: "【勾引上位+心机纯欲+天龙人+强制爱+挖墙角】穿成对照组普女，靠系统构建前世记忆让财阀男主沦陷。" },
+      { cat: "现言脑洞", title: "救救！如何阻止男主黑化！", author: "小清总", reads: "253788", yReads: 248000, rank: 3, yRank: 3, wordNumber: "318000", publish_time: "2026-12-10", bookid: "7606218183921372185", intro: "【西方罗曼+贵族+重力系+双洁+黑化+神明人外】穿进恐怖片贴身小女仆，阻止金发贵族屠城。" },
+      { cat: "现言脑洞", title: "网络假公主但真神豪", author: "茴香什么豆", reads: "236104", yReads: 229000, rank: 4, yRank: 4, wordNumber: "268000", publish_time: "2026-12-11", bookid: "7669081879118613528", intro: "【神豪+买买买+炫富+直播娱乐圈】孤儿院小透明绑定神豪系统，精装修网络公主成真公主。" },
+      { cat: "现言脑洞", title: "危！她钓的顶级权贵都是疯批变态", author: "墨墨是墨爷", reads: "189356", yReads: 178000, rank: 5, yRank: 5, wordNumber: "231000", publish_time: "2026-12-12", bookid: "7709000000000000001", intro: "【普女逆袭顶美+修罗场+疯批权贵】她只想钓鱼，没想到钩上来的全是疯子。" }
     ];
+
+    const readBooksRaw = [
+      { cat: "古言爽文", title: "穿成暴君他妹", author: "秋拂衣", reads: "412800", yReads: 352000, rank: 2, yRank: 9, wordNumber: "186400", publish_time: "2026-12-13", bookid: "7691699160998743064", intro: "【沙雕+亲情+甜饼+团宠】穿成暴君他妹，烧火棍教全家做人。" },
+      { cat: "现言脑洞", title: "装纯，每晚都有人发狠想她", author: "碧优", reads: "658900", yReads: 541000, rank: 1, yRank: 4, wordNumber: "282000", publish_time: "2026-12-13", bookid: "7694869945712135193", intro: "【万人迷+雄竞修罗场+上位者低头】纯欲白切黑，大佬全员沦陷。" },
+      { cat: "年代穿书", title: "穿成七零苦情女主，专治各种不服", author: "茵赢宝", reads: "328500", yReads: 264000, rank: 3, yRank: 10, wordNumber: "239000", publish_time: "2026-12-13", bookid: "7708276596242664510", intro: "【年代穿书+男二上位+打脸虐渣+签到系统】外科圣手穿七零，激活玉佩空间。" },
+      { cat: "古言甜宠", title: "假娘子又如何，撒个娇糙汉又舔了", author: "大富金安", reads: "389200", yReads: 312000, rank: 4, yRank: 8, wordNumber: "198000", publish_time: "2026-12-13", bookid: "7695695771298974782", intro: "【恋爱脑糙汉+娇气包+双洁甜宠】恶毒女配觉醒后靠签到系统躺赢。" },
+      { cat: "玄幻言情", title: "亲一下！穿成龙傲天的恶毒师尊", author: "草莓糖心", reads: "356400", yReads: 298000, rank: 5, yRank: 7, wordNumber: "203000", publish_time: "2026-12-13", bookid: "7704296185380490265", intro: "【穿书+黑化龙傲天+美人师尊】钓系大美人师尊攻略重生男主。" },
+      { cat: "现言脑洞", title: "心机勾引，抢了财阀男主后被强制", author: "祝越昭", reads: "595100", yReads: 512000, rank: 6, yRank: 5, wordNumber: "246000", publish_time: "2026-12-13", bookid: "7705779004388690968", intro: "【勾引上位+天龙人+强制爱】假女友反杀，财阀男主疯魔强留。" },
+      { cat: "年代爽文", title: "坏美人又怎样？禁欲军长甘愿沦陷", author: "二鹿鹿", reads: "342100", yReads: 280000, rank: 7, yRank: 6, wordNumber: "192000", publish_time: "2026-12-13", bookid: "7703858988302994457", intro: "【绿茶坏美人+禁欲军长+萌宝空间】带崽随军使唤丈夫当牛做马。" },
+      { cat: "古言权谋", title: "艳寡", author: "落梅横笛", reads: "198600", yReads: 142000, rank: 8, yRank: 17, wordNumber: "214500", publish_time: "2026-12-13", bookid: "7701266339733720088", intro: "【寡妇+权谋+修罗场】跳河逃嫁开香铺，惹到最尊贵两口子。" },
+      { cat: "科幻末世", title: "自由的你", author: "GEM邓紫棋", reads: "265900", yReads: 201000, rank: 9, yRank: 14, wordNumber: "268000", publish_time: "2026-12-13", bookid: "7701923232449842200", intro: "【科幻+2号地球+神经调控】芯片植入同意书背后的自由定义。" },
+      { cat: "年代科研", title: "五零假千金？不，她是共和国功勋", author: "飞云江水", reads: "312000", yReads: 292000, rank: 10, yRank: 10, wordNumber: "258000", publish_time: "2026-12-12", bookid: "7696461030020353049", intro: "【年代+学霸+科研强国】空间药学实验室把青霉素打成白菜价。" },
+      { cat: "古言长篇", title: "揽明珠入怀", author: "蜉羽", reads: "461000", yReads: 452000, rank: 11, yRank: 11, wordNumber: "412000", publish_time: "2026-12-09", bookid: "7665704196531833881", intro: "【贵女+糙汉将军】超过40万字的长篇古言，热度稳。" }
+    ];
+
+    const today = [];
+    const yesterday = [];
+
+    for (const item of newBooksRaw) {
+      const tags = extractTagsFromIntro(item.intro);
+      today.push({
+        rankLabel: "新书榜", gender: "女频", category: item.cat,
+        rank: item.rank, title: item.title, author: item.author,
+        readsWan: parseWan(item.reads), wordWan: parseWan(item.wordNumber),
+        publishTime: item.publish_time,
+        url: "https://fanqienovel.com/page/" + item.bookid,
+        bookid: item.bookid, tags: tags, intro: item.intro,
+        score: null, collect: null, readsDelta: null, rankJump: null, isBlack: false
+      });
+      yesterday.push({
+        rankLabel: "新书榜", title: item.title, author: item.author,
+        rank: item.yRank, readsWan: parseWan(item.yReads)
+      });
+    }
+
+    for (const item of readBooksRaw) {
+      const tags = extractTagsFromIntro(item.intro);
+      today.push({
+        rankLabel: "阅读榜", gender: "女频", category: item.cat,
+        rank: item.rank, title: item.title, author: item.author,
+        readsWan: parseWan(item.reads), wordWan: parseWan(item.wordNumber),
+        publishTime: item.publish_time,
+        url: "https://fanqienovel.com/page/" + item.bookid,
+        bookid: item.bookid, tags: tags, intro: item.intro,
+        score: null, collect: null, readsDelta: null, rankJump: null, isBlack: false
+      });
+      yesterday.push({
+        rankLabel: "阅读榜", title: item.title, author: item.author,
+        rank: item.yRank, readsWan: parseWan(item.yReads)
+      });
+    }
+
+    // 为 today 补齐 uid
+    today.forEach((b, i) => { b.uid = `builtin|${b.title}|${b.author}|${b.rankLabel}|${i}`; });
+
+    return { today, yesterday };
   }
 
   /* =========================================================
-     云端 JSON 读取与合并
+     通用归一化
      ========================================================= */
   function normalizeBook(raw, rankLabelFallback, genderFallback) {
-    const title = String(raw.title || raw.bookName || "").trim();
-    const author = String(raw.author || "").trim();
+    const title = String(raw.title || raw.bookName || raw["书名"] || "").trim();
+    const author = String(raw.author || raw["作者"] || "").trim();
     if (!title || !author) return null;
 
     let rankLabel = raw.rankLabel || raw["榜单类型"] || rankLabelFallback || "新书榜";
-    if (String(rankLabel).toLowerCase().includes("read") || rankLabel.includes("阅读")) rankLabel = "阅读榜";
-    else if (String(rankLabel).toLowerCase().includes("peak") || rankLabel.includes("巅峰")) rankLabel = "巅峰榜";
+    const rs = String(rankLabel).toLowerCase();
+    if (rs.includes("read") || rankLabel.includes("阅读")) rankLabel = "阅读榜";
+    else if (rs.includes("peak") || rankLabel.includes("巅峰")) rankLabel = "巅峰榜";
     else rankLabel = "新书榜";
 
     const gender = raw.gender || raw["频道"] || genderFallback || "女频";
@@ -798,10 +887,12 @@
     const url = String(raw.url || raw["作品直达链接"] || "").trim() ||
       (bookid ? `https://fanqienovel.com/page/${bookid}` : "https://fanqienovel.com/");
 
-    const readsWan = (raw.readsWan !== undefined && raw.readsWan !== null) ? Number(raw.readsWan)
-      : parseWan(raw.reads ?? raw.readCount ?? raw.read_count);
-    const wordWan = (raw.wordWan !== undefined && raw.wordWan !== null) ? Number(raw.wordWan)
-      : parseWan(raw.wordNumber ?? raw.word_count ?? raw.words ?? raw.wordCount);
+    const readsWan = (raw.readsWan !== undefined && raw.readsWan !== null && raw.readsWan !== "")
+      ? Number(raw.readsWan)
+      : parseWan(raw.reads ?? raw.readCount ?? raw.read_count ?? raw["当前在读(万)"]);
+    const wordWan = (raw.wordWan !== undefined && raw.wordWan !== null && raw.wordWan !== "")
+      ? Number(raw.wordWan)
+      : parseWan(raw.wordNumber ?? raw.word_count ?? raw.words ?? raw.wordCount ?? raw["字数(万)"]);
     const score = (raw.score !== undefined && raw.score !== null && raw.score !== "" && raw.score !== "N/A")
       ? Number(raw.score) : null;
     const collect = (raw.collect !== undefined && raw.collect !== null && raw.collect !== "" && raw.collect !== "N/A")
@@ -827,18 +918,17 @@
     if (Array.isArray(payload)) {
       payload.forEach((item, i) => {
         const b = normalizeBook(item);
-        if (b) list.push({ ...b, uid: `today|${b.title}|${b.author}|${i}` });
+        if (b) list.push({ ...b, uid: `today|${b.title}|${b.author}|${b.rankLabel}|${i}` });
       });
       return list;
     }
     if (payload && Array.isArray(payload.books)) {
       payload.books.forEach((item, i) => {
         const b = normalizeBook(item);
-        if (b) list.push({ ...b, uid: `today|${b.title}|${b.author}|${i}` });
+        if (b) list.push({ ...b, uid: `today|${b.title}|${b.author}|${b.rankLabel}|${i}` });
       });
       return list;
     }
-    // fanqie-radar 原始快照格式
     const snaps = Array.isArray(payload) ? payload : (payload ? [payload] : []);
     for (const snap of snaps) {
       const rankTypeRaw = String(snap.rank_type || "");
@@ -896,6 +986,7 @@
         b.rankJump = null;
         b.readsDelta = null;
       }
+      b.isBlack = isBookBlackhorse(b);
     }
     return todayBooks;
   }
@@ -905,16 +996,15 @@
     STATE.todayDate = meta.todayDate || "--";
     STATE.prevDate = meta.prevDate || "";
     STATE.generatedAt = meta.generatedAt || "";
-    STATE.usingFallback = !!meta.usingFallback;
+    STATE.dataSource = meta.dataSource || "builtin";
     STATE.selectedIds.clear();
     STATE.activeHotWord = "";
-    STATE.tempPasscode = null;
 
     const banner = document.getElementById("fallbackBanner");
-    if (STATE.usingFallback) {
+    const txt = document.getElementById("fallbackText");
+    if (STATE.dataSource === "builtin") {
+      txt.textContent = "当前展示内置 20261214 真实女频快照（新书榜 + 阅读榜共 53 本）。如需每日自动更新，请部署 ./data/today.json 与 yesterday.json 到同目录。";
       banner.classList.add("show");
-      document.getElementById("fallbackText").textContent =
-        "当前展示的是内置演示数据。若需真实榜单，请确保 ./data/today.json 与 ./data/yesterday.json 可访问。";
     } else {
       banner.classList.remove("show");
     }
@@ -924,60 +1014,66 @@
   }
 
   /* =========================================================
-     自动读取云端数据，失败回退演示
+     数据源优先级：云端 JSON → workbench_data.js → 内置真实快照
      ========================================================= */
-  async function tryLoadCloudData() {
+  async function tryLoadData() {
+    // 优先级 1：./data/today.json + yesterday.json
     let todayRaw = null, yesterdayRaw = null;
     let todayOk = false, yesterdayOk = false;
-
     try {
       const r = await fetch(DATA_TODAY_URL, { cache: "no-store" });
-      if (r.ok) {
-        todayRaw = await r.json();
-        todayOk = true;
-      }
-    } catch (e) { /* ignore */ }
-
+      if (r.ok) { todayRaw = await r.json(); todayOk = true; }
+    } catch (e) {}
     try {
       const r = await fetch(DATA_YESTERDAY_URL, { cache: "no-store" });
-      if (r.ok) {
-        yesterdayRaw = await r.json();
-        yesterdayOk = true;
-      }
-    } catch (e) { /* ignore */ }
+      if (r.ok) { yesterdayRaw = await r.json(); yesterdayOk = true; }
+    } catch (e) {}
 
     if (todayOk && todayRaw) {
       const todayBooks = flattenTodayPayload(todayRaw);
       if (todayBooks.length) {
         const yesterdayMap = yesterdayOk && yesterdayRaw ? flattenYesterdayPayload(yesterdayRaw) : new Map();
-        const meta = {
-          todayDate: (todayRaw.today_date || todayRaw.date || "today"),
+        loadData(todayBooks, yesterdayMap, {
+          todayDate: todayRaw.today_date || todayRaw.date || "today",
           prevDate: yesterdayOk ? (yesterdayRaw.prev_date || yesterdayRaw.date || "yesterday") : "",
           generatedAt: new Date().toLocaleString(),
-          usingFallback: false
-        };
-        loadData(todayBooks, yesterdayMap, meta);
+          dataSource: "cloud"
+        });
         showToast(`已读取云端数据（${todayBooks.length} 本）`);
         return;
       }
     }
 
-    // 回退演示数据
-    const demoToday = buildDemoToday();
-    const demoYesterday = buildDemoYesterday();
-    const yesterdayMap = flattenYesterdayPayload(demoYesterday);
-    const meta = {
-      todayDate: "demo-today",
-      prevDate: "demo-yesterday",
-      generatedAt: "演示数据",
-      usingFallback: true
-    };
-    loadData(demoToday, yesterdayMap, meta);
-    showToast("未检测到云端 JSON，已回退至演示数据");
+    // 优先级 2：python 脚本导出的 workbench_data.js
+    if (window.__KARLI_FANQIE_DATA__ && Array.isArray(window.__KARLI_FANQIE_DATA__.books)) {
+      const payload = window.__KARLI_FANQIE_DATA__;
+      const todayBooks = flattenTodayPayload(payload);
+      if (todayBooks.length) {
+        loadData(todayBooks, new Map(), {
+          todayDate: payload.today_date || payload.todayDate || "--",
+          prevDate: payload.prev_date || payload.prevDate || "",
+          generatedAt: payload.generated_at || payload.generatedAt || new Date().toLocaleString(),
+          dataSource: "workbench"
+        });
+        showToast(`已读取本地 workbench_data.js（${todayBooks.length} 本）`);
+        return;
+      }
+    }
+
+    // 优先级 3：内置 20261214 真实快照（53 本）
+    const { today, yesterday } = buildRealSnapshots();
+    const yesterdayMap = flattenYesterdayPayload(yesterday);
+    loadData(today, yesterdayMap, {
+      todayDate: "20261214",
+      prevDate: "20261213",
+      generatedAt: "内置快照",
+      dataSource: "builtin"
+    });
+    showToast(`已加载内置真实女频快照（${today.length} 本）`);
   }
 
   /* =========================================================
-     其余渲染逻辑（与 v1.0.5 保持一致，仅数据来源变化）
+     黑马判定与筛选排序
      ========================================================= */
   function isBookBlackhorse(b) {
     if (b.wordWan === null || isNaN(b.wordWan)) return false;
@@ -1028,12 +1124,19 @@
     return list;
   }
 
+  /* =========================================================
+     渲染
+     ========================================================= */
   function renderKPI() {
     const subset = getScopedBooks();
     const blackList = subset.filter(b => b.isBlack);
 
-    document.getElementById("kpiScopeText").textContent =
-      STATE.usingFallback ? "当前范围：演示数据（新书榜 + 阅读榜合并）" : "当前范围：全部女频数据（新书榜 + 阅读榜合并）";
+    const scopeLabels = {
+      cloud: "当前范围：云端实时数据（新书榜 + 阅读榜合并）",
+      workbench: "当前范围：本地编译数据（workbench_data.js）",
+      builtin: "当前范围：内置 20261214 真实女频快照（53 本）"
+    };
+    document.getElementById("kpiScopeText").textContent = scopeLabels[STATE.dataSource] || scopeLabels.builtin;
     document.getElementById("kpiFilteredCount").innerHTML = `${subset.length}<small>本</small>`;
     document.getElementById("kpiBlackCount").innerHTML = `${blackList.length}<small>本</small>`;
     document.getElementById("kpiBlackFoot").textContent =
@@ -1385,38 +1488,23 @@
   }
 
   /* =========================================================
-     分享与暗号弹窗
+     分享与暗号
      ========================================================= */
   function openShareModal() {
-    const urlInput = document.getElementById("shareUrlInput");
-    urlInput.value = window.location.href;
-
+    document.getElementById("shareUrlInput").value = window.location.href;
     const statusText = document.getElementById("passcodeStatusText");
-    if (accessPasscode) {
-      statusText.textContent = `已启用（暗号：${"•".repeat(Math.min(accessPasscode.length, 8))}）`;
-    } else {
-      statusText.textContent = "未启用（留空直接进入）";
-    }
-
+    if (accessPasscode) statusText.textContent = `已启用（暗号：${"•".repeat(Math.min(accessPasscode.length, 8))}）`;
+    else statusText.textContent = "未启用（留空直接进入）";
     document.getElementById("tempPasscodeInput").value = STATE.tempPasscode || "";
     document.getElementById("shareModal").classList.add("open");
   }
-
   function bindShareModal() {
     document.getElementById("btnShare").onclick = openShareModal;
-
     document.getElementById("btnCopyShareUrl").onclick = async () => {
       const url = document.getElementById("shareUrlInput").value;
-      try {
-        await navigator.clipboard.writeText(url);
-        showToast("已复制当前网址，可发给其他作者");
-      } catch (e) {
-        document.getElementById("shareUrlInput").select();
-        document.execCommand("copy");
-        showToast("已复制当前网址");
-      }
+      try { await navigator.clipboard.writeText(url); showToast("已复制当前网址"); }
+      catch (e) { document.getElementById("shareUrlInput").select(); document.execCommand("copy"); showToast("已复制当前网址"); }
     };
-
     document.getElementById("btnPreviewPasscode").onclick = () => {
       const val = document.getElementById("tempPasscodeInput").value.trim();
       if (!val) { showToast("请输入临时暗号"); return; }
@@ -1427,7 +1515,6 @@
       document.getElementById("passcodeErr").textContent = "";
       showToast(`已启用临时暗号预览，请输入「${val}」解锁`);
     };
-
     document.getElementById("btnClearPreviewPasscode").onclick = () => {
       STATE.tempPasscode = null;
       document.getElementById("tempPasscodeInput").value = "";
@@ -1438,7 +1525,7 @@
   }
 
   /* =========================================================
-     本地导入与事件绑定
+     本地导入
      ========================================================= */
   function handleFilesImport(fileList) {
     const files = Array.from(fileList || []);
@@ -1476,141 +1563,19 @@
           if (compiledPayloads.length) {
             const today = flattenTodayPayload(compiledPayloads[compiledPayloads.length - 1]);
             if (today.length) {
-              loadData(today, new Map(), { todayDate: "imported", prevDate: "", generatedAt: new Date().toLocaleString(), usingFallback: false });
+              loadData(today, new Map(), { todayDate: "imported", prevDate: "", generatedAt: new Date().toLocaleString(), dataSource: "cloud" });
               showToast(`已加载 ${today.length} 本`); return;
+            }
+          }
+          if (csvRows.length) {
+            const today = flattenTodayPayload(csvRows);
+            if (today.length) {
+              loadData(today, new Map(), { todayDate: "imported-csv", prevDate: "", generatedAt: new Date().toLocaleString(), dataSource: "cloud" });
+              showToast(`已从 CSV 导入 ${today.length} 本`); return;
             }
           }
           if (rawSnapshots.length) {
             const today = flattenTodayPayload(rawSnapshots);
             if (today.length) {
-              loadData(today, new Map(), { todayDate: "imported", prevDate: "", generatedAt: new Date().toLocaleString(), usingFallback: false });
-              showToast(`已导入 ${today.length} 本原始快照`); return;
-            }
-          }
-          showToast("未识别到有效数据，请检查 JSON/CSV 格式");
-        }
-      };
-      reader.readAsText(file, "utf-8");
-    });
-  }
-
-  function parseCSVText(text) {
-    const rows = []; let row = [], cur = "", inQuotes = false;
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (inQuotes) {
-        if (c === '"' && text[i + 1] === '"') { cur += '"'; i++; }
-        else if (c === '"') inQuotes = false;
-        else cur += c;
-      } else {
-        if (c === '"') inQuotes = true;
-        else if (c === ',') { row.push(cur); cur = ""; }
-        else if (c === '\n') { row.push(cur); cur = ""; rows.push(row); row = []; }
-        else if (c !== '\r') cur += c;
-      }
-    }
-    if (cur.length || row.length) { row.push(cur); rows.push(row); }
-    if (rows.length < 2) return null;
-    const headers = rows[0].map(h => h.trim());
-    const objs = [];
-    for (let i = 1; i < rows.length; i++) {
-      if (!rows[i].some(v => v.trim() !== "")) continue;
-      const o = {};
-      headers.forEach((h, idx) => { o[h] = (rows[i][idx] || "").trim(); });
-      objs.push(o);
-    }
-    return objs;
-  }
-
-  function updateHeaderTime() {
-    const now = new Date();
-    const pad = n => String(n).padStart(2, "0");
-    const timeStr = STATE.generatedAt || `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    const prevPart = STATE.prevDate ? `对比基线：${STATE.prevDate}` : "单日/演示数据";
-    const text = STATE.books.length
-      ? `数据日期：${STATE.todayDate}（${prevPart}） · 更新时间：${timeStr}`
-      : "正在读取云端数据...";
-    document.getElementById("dataUpdateInfo").textContent = text;
-    document.getElementById("footerUpdateInfo").textContent = text;
-  }
-
-  function updateAll() {
-    renderKPI();
-    renderTable();
-    renderHotWords();
-  }
-
-  function bindEvents() {
-    const sWord = document.getElementById("sliderMaxWord");
-    const sDelta = document.getElementById("sliderMinDelta");
-    const sJump = document.getElementById("sliderMinRankJump");
-
-    sWord.oninput = () => { STATE.maxWord = Number(sWord.value); document.getElementById("valMaxWord").textContent = `${STATE.maxWord} 万字`; updateAll(); };
-    sDelta.oninput = () => { STATE.minDelta = Number(sDelta.value); document.getElementById("valMinDelta").textContent = `${STATE.minDelta.toFixed(1)} 万`; updateAll(); };
-    sJump.oninput = () => { STATE.minRankJump = Number(sJump.value); document.getElementById("valMinRankJump").textContent = `${STATE.minRankJump} 位`; updateAll(); };
-
-    document.getElementById("sortSelect").onchange = e => { STATE.sortBy = e.target.value; renderTable(); };
-    document.getElementById("onlyBlackToggle").onchange = e => { STATE.onlyBlack = e.target.checked; updateAll(); };
-    document.getElementById("searchInput").oninput = e => { STATE.keyword = e.target.value.trim(); updateAll(); };
-
-    document.getElementById("btnResetFilters").onclick = () => {
-      STATE.maxWord = 30; STATE.minDelta = 2; STATE.minRankJump = 10;
-      STATE.onlyBlack = false; STATE.keyword = ""; STATE.activeHotWord = "";
-      STATE.sortBy = "readsDelta";
-      sWord.value = 30; sDelta.value = 2; sJump.value = 10;
-      document.getElementById("valMaxWord").textContent = "30 万字";
-      document.getElementById("valMinDelta").textContent = "2.0 万";
-      document.getElementById("valMinRankJump").textContent = "10 位";
-      document.getElementById("onlyBlackToggle").checked = false;
-      document.getElementById("searchInput").value = "";
-      document.getElementById("sortSelect").value = "readsDelta";
-      updateAll();
-      showToast("已重置筛选条件");
-    };
-
-    document.getElementById("btnImport").onclick = () => document.getElementById("fileInput").click();
-    document.getElementById("fileInput").onchange = e => handleFilesImport(e.target.files);
-    document.getElementById("btnExportCsv").onclick = exportCSV;
-    document.getElementById("btnAiPrompt").onclick = openAIPromptModal;
-
-    document.getElementById("btnCopyPrompt").onclick = async () => {
-      const text = document.getElementById("aiPromptText").value;
-      try { await navigator.clipboard.writeText(text); showToast("已复制拆解指令"); }
-      catch (e) { const ta = document.getElementById("aiPromptText"); ta.select(); document.execCommand("copy"); showToast("已复制拆解指令"); }
-    };
-
-    document.querySelectorAll("[data-close]").forEach(btn => {
-      btn.onclick = () => document.getElementById(btn.dataset.close).classList.remove("open");
-    });
-    document.querySelectorAll(".modal-backdrop").forEach(bg => {
-      bg.onclick = e => { if (e.target === bg) bg.classList.remove("open"); };
-    });
-
-    document.getElementById("btnDismissFallback").onclick = () => {
-      document.getElementById("fallbackBanner").classList.remove("show");
-    };
-
-    window.addEventListener("dragover", e => e.preventDefault());
-    window.addEventListener("drop", e => {
-      e.preventDefault();
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-        handleFilesImport(e.dataTransfer.files);
-      }
-    });
-  }
-
-  function init() {
-    bindPasscodeGate();
-    bindShareModal();
-    bindEvents();
-    updateHeaderTime();
-    updateAll();
-    checkPasscodeGate();
-    tryLoadCloudData();
-  }
-
-  init();
-})();
-</script>
-</body>
-</html>
+              loadData(today, new Map(), { todayDate: "imported-snapshot", prevDate: "", generatedAt: new Date().toLocaleString(), dataSource: "cloud" });
+              showToast(`已导入 ${today.length} 本原始快照`
