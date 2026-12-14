@@ -525,16 +525,23 @@ def main():
         sys.exit(1)
 
     dates = find_two_latest_dates(DATA_DIR)
-    if len(dates) < 2:
-        print(f"[ERROR] 需要至少两天的快照，当前找到: {dates}")
-        print(f"       当前过滤: GENDER_FILTER={GENDER_FILTER}")
+    if len(dates) == 0:
+        print(f"[ERROR] data 目录没有任何快照，请先运行: "
+              f"PYTHONPATH=src python -m fanqie_index.scraper --gender female")
         sys.exit(1)
 
-    d_prev, d_today = dates[-2], dates[-1]
-    print(f"读取快照: 频道={GENDER_FILTER}, 昨日={d_prev}, 今日={d_today}")
-
-    df_prev = load_snapshots_for_date(DATA_DIR, d_prev)
-    df_today = load_snapshots_for_date(DATA_DIR, d_today)
+    if len(dates) == 1:
+        d_today = dates[0]
+        d_prev = ""
+        print(f"[WARN] 只有一天快照 {d_today}，本次跳过昨日对比（日增/排名变化为空），"
+              f"明天再跑一次即有对比基线。")
+        df_prev = pd.DataFrame()
+        df_today = load_snapshots_for_date(DATA_DIR, d_today)
+    else:
+        d_prev, d_today = dates[-2], dates[-1]
+        print(f"读取快照: 频道={GENDER_FILTER}, 昨日={d_prev}, 今日={d_today}")
+        df_prev = load_snapshots_for_date(DATA_DIR, d_prev)
+        df_today = load_snapshots_for_date(DATA_DIR, d_today)
     print(f"[INFO] 今日记录数={len(df_today)}, 昨日记录数={len(df_prev)}")
 
     if df_today.empty:
