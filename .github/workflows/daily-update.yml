@@ -1,0 +1,59 @@
+name: daily-fanqie-update
+
+on:
+  schedule:
+    # 每天 09:00 北京时间 = 01:00 UTC
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write          # 必须，否则 push 回仓库会 403
+
+concurrency:
+  group: daily-fanqie-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: pip install pandas openpyxl requests
+
+      - name: Scrape female ranks
+        run: |
+          PYTHONPATH=src python -m fanqie_index.scraper --gender female --sleep 1
+
+      - name: Build report & workbench data
+        run: python fanqie_daily_blackhorse.py
+
+      - name: Sync data/today.json and data/yesterday.json
+        run: |
+          TODAY=$(date +%Y%m%d)
+          YESTERDAY=$(date -d 'yesterday' +%Y%m%d)
+          mkdir -p data
+          # 优先用 fanqie_daily_blackhorse.py 导出的合并结果
+          if [ -f reports/workbench_data.json ]; then
+            cp reports/workbench_data.json data/today.json
+          fi
+          # 昨日快照作为对比基线（若存在）
+          if [ -f "data/fanqie_female_new_ranks_${YESTERDAY}.json" ]; then
+            cp "data/fanqie_female_new_ranks_${YESTERDAY}.json" data/yesterday.json
+          fi
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ reports/
+          git diff --cached --quiet || git commit -m "chore: daily update $(date +%Y-%m-%d)"
+          git pull --rebase origin main
+          git push origin HEAD:main
